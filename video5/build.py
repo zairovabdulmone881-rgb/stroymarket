@@ -34,6 +34,15 @@ def ease(x):
 
 # ---------------- тайминг ----------------
 voices = [json.load(open(os.path.join(HERE, "voice", f"{n:02d}.json"))) for n in range(1, N + 1)]
+# темп голоса: ускоряем (atempo, тон не меняется) ровно настолько, чтобы полный ролик был ≤ TARGET с
+TARGET, MAX_TEMPO = 62.0, 1.15
+_raw = sum(v["dur"] for v in voices)
+TEMPO = 1.0 if N < len(SCENES) else min(MAX_TEMPO, max(1.0, _raw / (TARGET - GAP * N - LAST_TAIL)))
+if "--tempo" in sys.argv: TEMPO = float(sys.argv[sys.argv.index("--tempo") + 1])
+for v in voices:
+    v["dur"] = round(v["dur"] / TEMPO, 3)
+    for w in v["words"]: w["t0"], w["t1"] = w["t0"] / TEMPO, w["t1"] / TEMPO
+print("tempo %.3f" % TEMPO, flush=True)
 durs = []
 for i, v in enumerate(voices):
     d = v["dur"] + GAP
@@ -254,7 +263,13 @@ def build_audio():
     n = int(TOTAL * SR) + SR
     voice = np.zeros(n, np.float32); fx = np.zeros(n, np.float32)
     for i in range(N):
-        sfx.place(voice, sfx.load_from(os.path.join(HERE, "voice", f"{i+1:02d}.wav")), starts[i])
+        vx = sfx.load_from(os.path.join(HERE, "voice", f"{i+1:02d}.wav"))
+        if abs(TEMPO - 1) > 1e-3:
+            vx = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-",
+                                 "-af", f"atempo={TEMPO:.4f}", "-f", "f32le", "-"], input=vx.tobytes(),
+                                capture_output=True, check=True).stdout
+            vx = np.frombuffer(vx, np.float32).copy()
+        sfx.place(voice, vx, starts[i])
     act = np.abs(voice) > 0.02
     tgt = float(np.sqrt(np.mean(voice[act] ** 2))) * 10 ** (-10 / 20)   # эффекты на −10 дБ под голосом
 
