@@ -25,7 +25,7 @@ YELLOW, RED, WHITE = (255, 210, 26), (255, 43, 28), (255, 255, 255)
 GAP, LAST_TAIL = 0.2, 1.0
 IMG_DIR = "imgs5"
 OUT = os.path.join(ROOT, sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else "final_video_5.mp4")
-N = len(SCENES)
+N = int(sys.argv[sys.argv.index("--upto") + 1]) if "--upto" in sys.argv else len(SCENES)   # --upto K: черновик первых K сцен
 
 
 def ease(x):
@@ -310,26 +310,29 @@ def build_audio():
     add(R("cough", 3.4, 4.8, fi=0.01, fo=0.3, lp=4000), Wt1(4, "дым") + 0.05, -10)
     # 06 — плеск воды
     add(R("water", 1.0, 1.0 + D[5] + 0.2, fi=0.1, fo=0.5), S[5], -5)
-    # 07 — шаги бегом (за стеной), кнопка лифта
-    add(R("run_steps", 0.0, 4.2, fi=0.2, fo=0.4, lp=2200), Wd(6, "сосед") - 0.4, -6)
-    add(R("elev_button", 0.15, 1.2, fi=0.005, fo=0.2), Wt1(6, "лифт") + 0.05, 0)
-    # 08 — гул шахты, скрежет
-    add(R("shaft", 16.0, 16.0 + D[7] + 0.3, fi=0.3, fo=0.5), S[7], -6)
-    add(R("scrape", 0.0, 1.8, fi=0.01, fo=0.5, lp=6000), Wd(7, "застрять"), -4)
-    # 09 — щелчок фонарика, ветер (окно)
-    add(R("wind", 3.0, 3.0 + D[8] + 0.4, fi=0.5, fo=0.6, hp=150), S[8], -9)
-    add(R("flash_click", 0.0, 0.5, fi=0.002, fo=0.1), Wd(8, "фонарик") - 0.15, 2)
-    # 10 — сирены пожарных машин, нарастают (тянутся под 11)
-    sir = R("sirens", 4.0, 4.0 + D[9] + D[10] * 0.6, fi=0.05, fo=1.0)
-    k = int(D[9] * SR)
-    g = np.ones(len(sir), np.float32); g[:k] = np.linspace(10 ** (-16 / 20), 1, k) ** 1.0
-    g[k:] = np.linspace(1, 10 ** (-12 / 20), len(sir) - k)
-    sfx.place(fx, sfx.fade(sir * g * (tgt / rms(sir)) * 10 ** (-6 / 20), 0.6, 1.0), S[9])
-    # 11 — голоса пожарных, облегчённый выдох
-    add(R("voices", 1.0, 1.0 + D[10], fi=0.4, fo=0.6, lp=3000, hp=200), S[10], -15)
-    add(R("relief", 2.1, 3.6, fi=0.02, fo=0.4), Wt1(10, "балкон") + 0.05, -2)
-    # 12 — тихий удар-акцент
-    add(R("boom", 0, 3.0, fi=0.002, fo=0.8, lp=2500), S[11], -4)
+    try:                                                   # в черновике (--upto) поздних сцен нет
+        # 07 — шаги бегом (за стеной), кнопка лифта
+        add(R("run_steps", 0.0, 4.2, fi=0.2, fo=0.4, lp=2200), Wd(6, "сосед") - 0.4, -6)
+        add(R("elev_button", 0.15, 1.2, fi=0.005, fo=0.2), Wt1(6, "лифт") + 0.05, 0)
+        # 08 — гул шахты, скрежет
+        add(R("shaft", 16.0, 16.0 + D[7] + 0.3, fi=0.3, fo=0.5), S[7], -6)
+        add(R("scrape", 0.0, 1.8, fi=0.01, fo=0.5, lp=6000), Wd(7, "застрять"), -4)
+        # 09 — щелчок фонарика, ветер (окно)
+        add(R("wind", 3.0, 3.0 + D[8] + 0.4, fi=0.5, fo=0.6, hp=150), S[8], -9)
+        add(R("flash_click", 0.0, 0.5, fi=0.002, fo=0.1), Wd(8, "фонарик") - 0.15, 2)
+        # 10 — сирены пожарных машин, нарастают (тянутся под 11)
+        sir = R("sirens", 4.0, 4.0 + D[9] + D[10] * 0.6, fi=0.05, fo=1.0)
+        k = int(D[9] * SR)
+        g = np.ones(len(sir), np.float32); g[:k] = np.linspace(10 ** (-16 / 20), 1, k) ** 1.0
+        g[k:] = np.linspace(1, 10 ** (-12 / 20), len(sir) - k)
+        sfx.place(fx, sfx.fade(sir * g * (tgt / rms(sir)) * 10 ** (-6 / 20), 0.6, 1.0), S[9])
+        # 11 — голоса пожарных, облегчённый выдох
+        add(R("voices", 1.0, 1.0 + D[10], fi=0.4, fo=0.6, lp=3000, hp=200), S[10], -15)
+        add(R("relief", 2.1, 3.6, fi=0.02, fo=0.4), Wt1(10, "балкон") + 0.05, -2)
+        # 12 — тихий удар-акцент
+        add(R("boom", 0, 3.0, fi=0.002, fo=0.8, lp=2500), S[11], -4)
+    except IndexError:
+        pass
     # склейки: «вуш»
     for i in range(1, N):
         add(R("whoosh", fi=0.005, fo=0.1), S[i] - 0.25, -5)
