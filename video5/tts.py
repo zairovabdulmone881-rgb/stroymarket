@@ -27,11 +27,11 @@ async def _synth(text, path, rate):
 
 
 async def synth(text, path, rate):
-    for attempt in range(12):
+    for attempt in range(80):
         try:
             return await asyncio.wait_for(_synth(text, path, rate), 30)
         except Exception as e:
-            print("retry", attempt, repr(text), e, flush=True); await asyncio.sleep(15 + attempt * 15)
+            print("retry", attempt, repr(text), e, flush=True); await asyncio.sleep(4 + min(attempt, 10) * 2)
     raise RuntimeError(text)
 
 
