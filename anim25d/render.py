@@ -13,10 +13,11 @@ SR = 44100
 LD = sys.argv[1]
 
 # ---------------- настройки сцен (для реальных bg/ поправить точку удара и маршрут)
-OS = 1.10                                   # запас кадра под сдвиг/тряску
-PAR = [0.12, 0.30, 0.60, 0.80, 1.00]        # параллакс: небо, даль, середина, ГЕРОЙ, ближняя трава
-ZK = [0.25, 0.45, 0.70, 0.85, 1.00]         # доля наезда для слоя
-CAM_SHIFT = 0.05 * W                        # сдвиг камеры ~5% (для ближнего слоя)
+OS = 1.12                                   # запас кадра (выходное фокусное больше исходного)
+F = 1150.0                                  # фокусное исходного кадра, пикс
+PP = np.array([W / 2, H * 0.66], np.float32) # главная точка — на уровне героя: при наезде трава не «съезжает» с ног
+EPS = 1 / 60.0                              # диспаратность → глубина: Z = 1/(EPS + (1-EPS)d); небо Z=60
+Z_SKY = 60.0
 STRIKE = (291.0, 655.0)                     # верхушка дерева на 02.png (координаты фона)
 DISTANT = (250.0, 640.0)                    # где вдали сверкает в сцене A
 T_FLASH_A, T_THUNDER_A = 3.0, 3.8
@@ -29,74 +30,146 @@ def smooth(x, a, b):
     return t * t * (3 - 2 * t)
 
 
+def d2z(d):
+    return 1.0 / (EPS + (1 - EPS) * d.astype(np.float32))
+
+
 def load(tag):
     L = [cv2.cvtColor(cv2.imread(f"{LD}/{tag}_L{k}.png", cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGBA) for k in range(4)]
+    Z = [Z_SKY] + [d2z(np.load(f"{LD}/{tag}_D{k}.npy")) for k in (1, 2, 3)]
+    # глубина резкости: ближняя трава у низа кадра чуть размыта (фокус на герое)
+    bl = cv2.GaussianBlur(L[3], (0, 0), 2.2)
+    w = np.clip((np.arange(H) - 1380) / 450, 0, 1)[:, None, None]
+    L[3] = (L[3] * (1 - w) + bl * w).astype(np.uint8)
     meta = json.load(open(f"{LD}/{tag}_meta.json"))
+    obj = None
+    if os.path.exists(f"{LD}/{tag}_OBJ.png"):  # 5-й слой: объект-билборд (дерево), стоит на земле
+        obj = (cv2.cvtColor(cv2.imread(f"{LD}/{tag}_OBJ.png", cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGBA),
+               d2z(np.load(f"{LD}/{tag}_DOBJ.npy")))
     solid = np.array(meta["near_solid_top"], np.float32)
     rows = (L[1][..., 3] > 127).mean(1)
     hz = int(np.argmax(rows > 0.5))
-    return dict(L=L, solid=solid, hz=hz, meta=meta)
+    return dict(L=L, Z=Z, obj=obj, solid=solid, hz=hz, meta=meta)
 
 
 SC = {"01": load("01"), "02": load("02")}
 
-# ---------------- камера
+
+# ---------------- 3D-камера
+def rotm(yaw, pitch, roll):
+    cy, sy, cp, sp, cr, sr = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch), np.cos(roll), np.sin(roll)
+    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    Rx = np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]])
+    Rz = np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]])
+    return (Rz @ Rx @ Ry).astype(np.float32)
+
+
 def camera(t):
-    """cam_x, cam_y (в пикс. ближнего слоя), zoom, тряска."""
-    st = 0.0 if t < 5 else 5.0
-    u = smooth(t - st, 0, 5.0)
-    cx = CAM_SHIFT * (u - 0.5) * (1 if t < 5 else -1)   # A: плывём вправо за героем, B: влево к дереву
-    cy = -10 * np.sin((t - st) * 0.9)
-    zoom = 1.0 + 0.10 * u
-    sx = sy = 0.0
+    """Позиция C (x вправо, y вниз, z вперёд; ед. = глубина ближней травы) и поворот R.
+    Проезд вбок (~5% кадра для ближнего плана), наезд-долли (ближнее ×1.10, даль почти не растёт),
+    облёт по дуге вокруг героя (передний план и фон расходятся в разные стороны), лёгкий крен."""
+    B = t >= 5
+    tau = t - (5.0 if B else 0.0)
+    u = smooth(tau, 0, 5.0)
+    sgn = -1 if B else 1                         # A: вправо за героем, B: влево к дереву
+    Zp = 2.3                                     # глубина опорной точки облёта (герой)
+    yaw = sgn * np.radians(-0.7 + 1.4 * u)
+    truck = sgn * 0.015 * (u - 0.5)
+    dolly = 0.11 * u
+    C = np.array([truck + np.sin(yaw) * Zp, -0.025 * np.sin(tau * 0.8), dolly + Zp * (1 - np.cos(yaw))], np.float32)
+    pitch = np.radians(0.35 * np.sin(tau * 0.6))
+    roll = np.radians(0.5 * np.sin(tau * 0.7 + 0.5))
     ts = t - T_STRIKE
-    if 0 <= ts < 0.7:
-        a = 26 * np.exp(-ts * 5.5)
-        sx = a * (np.sin(ts * 91) * 0.7 + np.sin(ts * 57 + 1) * 0.5)
-        sy = a * (np.sin(ts * 77 + 2) * 0.7 + np.sin(ts * 43) * 0.4)
+    if 0 <= ts < 0.7:  # удар молнии — тряска поворотом и сдвигом камеры
+        a = np.exp(-ts * 5.5)
+        yaw += np.radians(1.0) * a * np.sin(ts * 91)
+        pitch += np.radians(0.9) * a * np.sin(ts * 77 + 2)
+        roll += np.radians(0.8) * a * np.sin(ts * 57 + 1)
+        C += np.array([0.01 * np.sin(ts * 67), 0.01 * np.sin(ts * 49), 0], np.float32) * a
     ta = t - T_THUNDER_A
     if 0 <= ta < 0.6:
-        a = 4 * np.exp(-ta * 5)
-        sx += a * np.sin(ta * 70); sy += a * np.sin(ta * 53)
-    return cx, cy, zoom, sx, sy
+        a = np.exp(-ta * 5)
+        pitch += np.radians(0.25) * a * np.sin(ta * 70)
+        roll += np.radians(0.2) * a * np.sin(ta * 53)
+    return C, rotm(yaw, pitch, roll)
 
 
-CEN = np.array([W / 2, H * 0.62], np.float32)
+FO = F * OS
 
 
-def layer_xf(k, t):
-    cx, cy, zoom, sx, sy = camera(t)
-    s = OS * (1 + (zoom - 1) * ZK[k])
-    shk = 0.55 + 0.45 * PAR[k]
-    T = np.array([-cx * PAR[k] + sx * shk, -cy * PAR[k] + sy * shk], np.float32)
-    return s, T
+def lift(P, Z):
+    P = np.asarray(P, np.float32).reshape(-1, 2)
+    Z = np.asarray(Z, np.float32).reshape(-1)
+    return np.stack([(P[:, 0] - PP[0]) / F * Z, (P[:, 1] - PP[1]) / F * Z, Z], 1)
 
 
-def to_screen(P, k, t):
-    s, T = layer_xf(k, t)
-    return CEN + s * (np.asarray(P, np.float32) - CEN) + T, s
+def project(X, t):
+    C, R = camera(t)
+    Xc = (X - C) @ R.T
+    return np.stack([FO * Xc[:, 0] / Xc[:, 2] + PP[0], FO * Xc[:, 1] / Xc[:, 2] + PP[1]], 1), Xc[:, 2]
+
+
+def zlookup(Zm, P):
+    if np.isscalar(Zm):
+        return np.full(len(P), Zm, np.float32)
+    P = np.asarray(P, np.float32).reshape(-1, 2)
+    xi = np.clip(P[:, 0].round().astype(int), 0, W - 1)
+    yi = np.clip(P[:, 1].round().astype(int), 0, H - 1)
+    return Zm[yi, xi]
+
+
+def to_screen(P, Zm, t):
+    """Точка фона (в пикс. исходника) на своей глубине → экран; масштаб = во сколько раз крупнее."""
+    P = np.asarray(P, np.float32)
+    one = P.ndim == 1
+    P2 = P.reshape(-1, 2)
+    Z = zlookup(Zm, P2)
+    sp, zc = project(lift(P2, Z), t)
+    sc = OS * Z / zc
+    return (sp[0], sc[0]) if one else (sp, sc)
+
+
+Z_STRIKE = float(zlookup(SC["02"]["obj"][1], np.array([STRIKE]))[0]) if SC["02"]["obj"] else 3.0  # глубина дерева
+Z_DIST = 40.0
 
 
 UU = np.arange(W, dtype=np.float32)
 VV = np.arange(H, dtype=np.float32)
+RC = np.stack(np.broadcast_arrays((UU[None, :] - PP[0]) / FO, (VV[:, None] - PP[1]) / FO, np.ones((1, 1), np.float32)), -1).astype(np.float32)
+OOB = []
 
 
-def warp_layer(img, k, t, sway=None, drift=None):
-    s, T = layer_xf(k, t)
-    px = CEN[0] + (UU - CEN[0] - T[0]) / s
-    py = CEN[1] + (VV - CEN[1] - T[1]) / s
-    mx = np.broadcast_to(px[None, :], (H, W)).copy()
-    my = np.broadcast_to(py[:, None], (H, W)).copy()
+def warp_layer(img, Zm, t, sway=None, drift=None):
+    """Обратное 3D-отображение: луч каждого пикселя экрана пересекается с поверхностью слоя
+    (глубина берётся из карты слоя, 3 итерации), затем перепроецируется в исходный кадр."""
+    C, R = camera(t)
+    rw = RC @ R  # = R^T * rc для каждого пикселя
+    rx, ry, rz = rw[..., 0], rw[..., 1], rw[..., 2]
+    if np.isscalar(Zm):
+        Z = np.float32(Zm)
+        lam = (Z - C[2]) / rz
+        mx = F * (C[0] + lam * rx) / Z + PP[0]
+        my = F * (C[1] + lam * ry) / Z + PP[1]
+    else:
+        mx = (UU[None, :] - PP[0]) / OS + PP[0] + 0 * VV[:, None]
+        my = (VV[:, None] - PP[1]) / OS + PP[1] + 0 * UU[None, :]
+        for _ in range(3):
+            Z = cv2.remap(Zm, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            lam = (Z - C[2]) / rz
+            mx = F * (C[0] + lam * rx) / Z + PP[0]
+            my = F * (C[1] + lam * ry) / Z + PP[1]
+    a = img[..., 3]
+    OOB.append(float(((mx < -1) | (mx > W) | (my < -1) | (my > H)).mean()))
     if sway is not None:  # пшеница качается волной: верхушки сильнее, низ неподвижен
-        A, ytip, lam, om, gust = sway
-        wy = np.clip((H - py) / (H - ytip), 0, 1) ** 1.6
-        wx = np.sin(2 * np.pi * px / lam - om * t) + 0.45 * np.sin(2 * np.pi * px / (lam * 0.37) - om * 1.7 * t + 1.3)
-        mx -= A * (1 + gust) * wy[:, None] * wx[None, :]
-        my += 0.25 * A * wy[:, None] * np.abs(wx)[None, :]
+        A, ytip, lam_, om, gust = sway
+        wy = np.clip((H - my) / (H - ytip), 0, 1) ** 1.6
+        wx = np.sin(2 * np.pi * mx / lam_ - om * t) + 0.45 * np.sin(2 * np.pi * mx / (lam_ * 0.37) - om * 1.7 * t + 1.3)
+        mx = mx - A * (1 + gust) * wy * wx
+        my = my + 0.25 * A * wy * np.abs(wx)
     if drift is not None:  # тучи плывут отдельно (у горизонта медленнее)
         dx, hz = drift
-        w = np.clip((hz - 60 - py) / (hz * 0.6), 0, 1)
-        mx -= dx * w[:, None]
+        w = np.clip((hz - 60 - my) / (hz * 0.6), 0, 1)
+        mx = mx - dx * w
     return cv2.remap(img, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
 
 
@@ -227,7 +300,7 @@ def draw_bolt(frame, segs, k, t, inten, scale_w):
         return
     core = np.zeros((H, W), np.float32)
     for pts, wdt in segs:
-        sp, _ = to_screen(pts, k, t)
+        sp, _ = to_screen(pts, float(k), t)  # k = глубина плоскости молнии
         cv2.polylines(core, [np.round(sp * 4).astype(np.int32)], False, 1.0, max(1, int(round(wdt * scale_w))), cv2.LINE_AA, shift=2)
     glow = cv2.GaussianBlur(core, (0, 0), 14) * 2.5 + cv2.GaussianBlur(core, (0, 0), 50) * 4
     frame += inten * (core[..., None] * np.array([255, 255, 255], np.float32) + glow[..., None] * np.array([150, 170, 255], np.float32))
@@ -242,7 +315,7 @@ def draw_sparks(frame, t):
     if ts < 0 or ts > 1.6:
         return
     ov = np.zeros((H, W), np.float32)
-    sp0, s = to_screen(STRIKE, 2, t)
+    sp0, s = to_screen(STRIKE, Z_STRIKE, t)
     for i in range(len(SPK["v"])):
         tt = ts - SPK["t0"][i]
         if tt < 0 or tt > SPK["life"][i]:
@@ -360,8 +433,8 @@ def hero_B(t):
 def hero_place(sc, x, extra=0.0):
     """Стопы чуть ниже линии сплошной ближней травы → трава перекрывает ноги."""
     xi = int(np.clip(x, 0, W - 1))
-    fy = sc["solid"][xi] + 44 + extra
-    U = U0 * (fy - sc["hz"]) / (np.median(sc["solid"]) + 44 - sc["hz"])
+    fy = sc["solid"][xi] + 58 + extra
+    U = U0 * (fy - sc["hz"]) / (np.median(sc["solid"]) + 58 - sc["hz"])
     return np.array([x, fy], np.float32), U
 
 
@@ -387,7 +460,7 @@ def frame_at(i):
             fl = [1.0, 1.0, 1.0, 0.85, 0.5, 0.75, 0.35][fr] if fr < 7 else 0.45 * np.exp(-(ts - 7 / FPS) * 6)
         bolt_i = [1, 1, 1, 1, 0.2, 1, 0.7, 0.3][min(int(round(ts * FPS)), 7)] if 0 <= ts < 8 / FPS else 0.0
 
-    frame = warp_layer(L[0], 0, t, drift=(14 * (t % 5.0) + (6 if B else 0), hz))[..., :3].astype(np.float32)
+    frame = warp_layer(L[0], Z_SKY, t, drift=(14 * (t % 5.0) + (6 if B else 0), hz))[..., :3].astype(np.float32)
     # клочья туч поверх неба (своя скорость)
     off = int((t % 5.0) * (60 if B else 26)) % W
     sc_c = SCUD[:, off:off + W]
@@ -400,20 +473,23 @@ def frame_at(i):
     frame = frame * (1 - skym[..., None]) + ccol * skym[..., None]
     # дальняя вспышка в тучах (A)
     if not B and fl > 0:
-        p, _ = to_screen(DISTANT, 0, t)
+        p, _ = to_screen(DISTANT, Z_DIST, t)
         yy, xx = np.ogrid[0:H, 0:W]
         g = np.exp(-(((xx - p[0]) ** 2) / (2 * 380.0 ** 2) + ((yy - p[1]) ** 2) / (2 * 300.0 ** 2))).astype(np.float32)
         frame += (fl * 170 * g)[..., None] * np.array([0.9, 0.95, 1.0], np.float32)
-        draw_bolt(frame, BOLT_A, 0, t, bolt_i * 0.75, 2)
+        draw_bolt(frame, BOLT_A, Z_DIST, t, bolt_i * 0.75, 2)
 
-    far = warp_layer(L[1], 1, t)
+    far = warp_layer(L[1], sc["Z"][1], t)
     over(frame, far)
     if B:
         draw_rain(frame, 0, t, fl)
-    mid = warp_layer(L[2], 2, t, sway=(2.0 if not B else 3.0, hz + 60, 140, 2.2, 0))
+    mid = warp_layer(L[2], sc["Z"][2], t, sway=(2.0 if not B else 3.0, hz + 60, 140, 2.2, 0))
     over(frame, mid)
+    if sc["obj"] is not None:  # дерево — отдельный 3D-билборд на своей глубине, качается от ветра
+        ob = warp_layer(sc["obj"][0], sc["obj"][1], t, sway=(3.5 if B else 1.5, 500, 400, 1.6, 0))
+        over(frame, ob)
     if B:
-        draw_bolt(frame, BOLT_B, 2, t, bolt_i, 6)
+        draw_bolt(frame, BOLT_B, Z_STRIKE, t, bolt_i, 6)
         draw_sparks(frame, t)
         draw_rain(frame, 1, t, fl)
 
@@ -424,7 +500,7 @@ def frame_at(i):
     else:
         pose, x, prog = hero_B(t)
         P, U = hero_place(sc, x, extra=34 * (1 - prog))
-    sp, s = to_screen(P, 3, t)
+    sp, s = to_screen(P, sc["Z"][2], t)  # герой стоит на земле среднего плана (3D-точка)
     Us = U * s
     # тень на земле
     sh = np.zeros((H, W), np.float32)
@@ -446,7 +522,7 @@ def frame_at(i):
     hero_alpha = np.zeros((H, W), np.float32); hero_alpha[y0:y1, x0:x1] = a[..., 0]
 
     # --- ближняя пшеница (качается волной)
-    near = warp_layer(L[3], 4, t, sway=(9.0 if not B else 15.0, float(np.min(sc["solid"])) - 90, 230, 2.6 if not B else 4.2, 0.3 * np.sin(t * 1.3)))
+    near = warp_layer(L[3], sc["Z"][3], t, sway=(9.0 if not B else 15.0, float(np.min(sc["solid"])) - 90, 230, 2.6 if not B else 4.2, 0.3 * np.sin(t * 1.3)))
     over(frame, near)
     if B:
         draw_rain(frame, 2, t, fl)
@@ -454,7 +530,7 @@ def frame_at(i):
     # --- свет вспышки на всём (включая героя)
     if fl > 0:
         if B:
-            p, _ = to_screen(STRIKE, 2, t)
+            p, _ = to_screen(STRIKE, Z_STRIKE, t)
             yy, xx = np.ogrid[0:H, 0:W]
             g = np.exp(-(((xx - p[0]) ** 2 + (yy - p[1]) ** 2) / (2 * 750.0 ** 2))).astype(np.float32)[..., None]
             frame = frame * (1 + fl * (0.9 + 1.2 * g)) + fl * (40 + 60 * g) * np.array([0.85, 0.92, 1.0], np.float32)
@@ -575,8 +651,11 @@ def work(i):
 if __name__ == "__main__":
     out = sys.argv[2]
     if len(sys.argv) > 3 and sys.argv[3] == "--frames":
+        print("Z_STRIKE", Z_STRIKE)
         for i in map(int, sys.argv[4].split(",")):
+            OOB.clear()
             f, st = frame_at(i)
+            st["oob"] = [round(x, 4) for x in OOB]
             cv2.imwrite(f"{out}_f{i:03d}.png", cv2.cvtColor(f, cv2.COLOR_RGB2BGR))
             print(i, st)
         sys.exit()
