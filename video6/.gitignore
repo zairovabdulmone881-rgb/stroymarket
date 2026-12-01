@@ -1,0 +1,4 @@
+mix*.wav
+__pycache__/
+voice/*.mp3
+voice/*.lock
