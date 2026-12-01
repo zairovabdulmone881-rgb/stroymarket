@@ -1,0 +1,10 @@
+frames_*/
+проверка/t*/
+проверка/k*/
+zvuk/raw/
+zvuk/wav/
+zvuk/*.npy
+zvuk/_t.wav
+three/
+render_*.log
+*.mp4
