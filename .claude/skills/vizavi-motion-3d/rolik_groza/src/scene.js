@@ -356,19 +356,19 @@ scene.add(tree);
 const branchRest = { p: brokenBranch.position.clone(), r: brokenBranch.rotation.clone() };
 
 // огонь
-const fireG = new THREE.Group(); fireG.position.set(0.5, 7.3, 0.6); tree.add(fireG); fireG.userData.vz = 'Огонь';
+const fireG = new THREE.Group(); fireG.position.set(0.5, 8.1, 0.6); tree.add(fireG); fireG.userData.vz = 'Огонь';
 const flameMats = [new THREE.MeshBasicMaterial({ color: new THREE.Color(4.0, 1.3, 0.25) }), new THREE.MeshBasicMaterial({ color: new THREE.Color(5.0, 3.2, 0.8) })];
 const flames = [];
 const flameGeo = new THREE.LatheGeometry([[0, 0], [0.25, 0.08], [0.32, 0.25], [0.22, 0.55], [0.08, 0.85], [0, 1.0]].map(([r, y]) => new THREE.Vector2(r, y)), 24);
-for (let i = 0; i < 6; i++) {
+for (let i = 0; i < 9; i++) {
   const f = new THREE.Mesh(flameGeo, flameMats[i % 2]); withOutline(f, OUT.fx);
-  const a = i * 2.1; f.position.set(Math.cos(a) * 0.9 * ((i % 3) * 0.5), -0.6, Math.sin(a) * 0.8 * ((i % 3) * 0.5));
+  const a = i * 2.1; f.position.set(Math.cos(a) * (0.4 + 0.35 * (i % 3)), -0.7 - 0.25 * (i % 2), Math.sin(a) * (0.4 + 0.35 * (i % 3)));
   f.userData.seed = i * 1.37; fireG.add(f); flames.push(f);
 }
 const fireLight = new THREE.PointLight(0xff7a2a, 0, 0, 2); fireLight.position.set(0.5, 8.0, 2.5); tree.add(fireLight);
 // дым
-const smokeMat = toon(0x3d3b47); const smokes = [];
-for (let i = 0; i < 8; i++) { const s = part(new THREE.IcosahedronGeometry(1, 2), smokeMat, 'дым', OUT.fx); s.castShadow = false; s.userData.seed = i; fireG.add(s); smokes.push(s); }
+const smokeMat = toon(0x6b6876); const smokes = [];
+for (let i = 0; i < 14; i++) { const s = part(new THREE.IcosahedronGeometry(1, 2), smokeMat, 'дым', OUT.fx); s.castShadow = false; s.userData.seed = i; fireG.add(s); smokes.push(s); }
 // искры
 const sparkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 4.5, 2.0) });
 const sparks = []; const sparkGeo = new THREE.OctahedronGeometry(0.09, 0);
@@ -390,7 +390,7 @@ for (let i = 0; i < 18; i++) {
 const bolt = new THREE.Group(); bolt.userData.vz = 'Молния'; scene.add(bolt);
 {
   const r = mulberry(99);
-  const top = new THREE.Vector3(TREE.x - 9, 60, TREE.z - 12), end = new THREE.Vector3(TREE.x + 0.3, TREE.y + 4.6, TREE.z);
+  const top = new THREE.Vector3(TREE.x - 5, 34, TREE.z - 6), end = new THREE.Vector3(TREE.x + 0.3, TREE.y + 4.6, TREE.z);
   function jag(a, b, n, amp) { const pts = [a.clone()]; for (let i = 1; i < n; i++) { const p = a.clone().lerp(b, i / n); p.x += (r() - 0.5) * amp; p.z += (r() - 0.5) * amp * 0.6; pts.push(p); } pts.push(b.clone()); return pts; }
   const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 9, 12) });
   const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 0.6, 1.6), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -402,7 +402,7 @@ const bolt = new THREE.Group(); bolt.userData.vz = 'Молния'; scene.add(bol
       const o = new THREE.Mesh(c.geometry, OUT.fx); c.add(o);
     }
   }
-  const main = jag(top, end, 16, 7); add(main, 0.16);
+  const main = jag(top, end, 14, 4.5); add(main, 0.2);
   for (let k = 0; k < 4; k++) { const i = 3 + Math.floor(r() * 9); const a = main[i]; const b = a.clone().add(new THREE.Vector3((r() - 0.5) * 18, -6 - r() * 10, (r() - 0.5) * 8)); add(jag(a, b, 6, 3), 0.08); }
 }
 bolt.visible = false;
@@ -455,8 +455,8 @@ const keys = [
   { t: 2.6, p: [1.95, 0.98, 8.35], l: [0.1, 0.78, 5.2], fl: 32, roll: -0.045, f: 3.4, h: 1.0 },
   { t: 4.0, p: [1.7, 1.45, 6.0], l: [1.6, 5, -28], fl: 30, roll: -0.03, f: 3.4, h: 0.6 },
   { t: 5.4, p: [0.75, 1.32, 4.6], l: [1.6, 5, -28], fl: 38, roll: -0.01, f: 2.8, h: 0.5 },
-  { t: 6.3, p: [0.62, 1.28, 4.15], l: [1.6, 6, -28], fl: 44, roll: 0.0, f: 30, h: 0.5 },
-  { t: 7.0, p: [0.58, 1.3, 4.0], l: [1.6, 6.3, -28], fl: 46, roll: 0.012, f: 30, h: 0.5 },
+  { t: 6.3, p: [0.85, 1.25, 4.6], l: [1.6, 13, -28], fl: 34, roll: 0.0, f: 30, h: 0.47 },
+  { t: 7.0, p: [0.8, 1.3, 4.4], l: [1.6, 12, -28], fl: 36, roll: 0.012, f: 30, h: 0.47 },
   { t: 8.2, p: [-0.2, 1.6, 4.4], l: [1.6, 5, -28], fl: 34, roll: -0.02, f: 2.6, h: 0.3 },
   { t: 10.0, p: [-0.75, 2.0, 5.0], l: [1.6, 4.5, -28], fl: 27, roll: 0.0, f: 3.3, h: 0.22 },
 ];
@@ -555,12 +555,13 @@ function update(t) {
   crown.rotation.x = 0.02 * windAt(w) * vnoise(w * 1.1 + 5);
   sparks.forEach((s) => { const a = ws; s.visible = a > 0 && a < s.userData.life; if (s.visible) { s.position.set(0.5, 7.4, 0.6).addScaledVector(s.userData.v, a); s.position.y -= 4.9 * a * a; s.rotation.set(a * s.userData.spin, a * 3, 0); s.scale.setScalar(1 - a / s.userData.life * 0.7); } });
   chips.forEach((c) => { const a = ws; c.visible = a > 0 && a < 2.2; if (c.visible) { c.position.set(0.5, 7.4, 0.6).addScaledVector(c.userData.v, a); c.position.y = Math.max(c.position.y - 4.9 * a * a, -0.6); c.rotation.set(a * c.userData.spin.x, a * c.userData.spin.y, a * c.userData.spin.z); } });
+  { const ch = sstep(STRIKE, STRIKE + 0.05, w) * 0.55 + sstep(STRIKE + 0.2, STRIKE + 3, w) * 0.25; leaves.color.setRGB(lerp(0.247, 0.09, ch), lerp(0.353, 0.08, ch), lerp(0.149, 0.06, ch)); leaves2.color.setRGB(lerp(0.333, 0.13, ch), lerp(0.455, 0.10, ch), lerp(0.196, 0.07, ch)); }
   // огонь
   const fireK = sstep(STRIKE + 0.04, STRIKE + 0.9, w) * settings.fire;
   fireG.visible = fireK > 0.001;
-  flames.forEach((f, i) => { const s = f.userData.seed; const fl = 0.75 + 0.25 * vnoise(w * 7 + s * 10) + 0.15 * vnoise(w * 15 + s); f.scale.set(fireK * 3.0 * fl, fireK * (4.0 + i * 0.4) * fl * (1 + 0.15 * vnoise(w * 11 + s)), fireK * 2.2 * fl); f.rotation.z = 0.25 * vnoise(w * 4 + s) + 0.15; f.rotation.x = 0.2 * vnoise(w * 3.3 + s); });
-  smokes.forEach((s) => { const k = s.userData.seed; const life = 2.2; const a = ((w - STRIKE - 0.4 + k * life / smokes.length) % life + life) % life; const on = w > STRIKE + 0.4 + k * 0.1; s.visible = on && fireK > 0.1; const sc = (0.5 + a * 1.0 + 0.3 * Math.sin(k * 3.1)) * fireK; s.scale.set(sc, sc * 0.8, sc); s.position.set(a * 4.0 + 0.9 * Math.sin(k * 2.3), 3.0 + a * 2.6 + 0.4 * Math.cos(k * 4.1), a * 1.5 + 0.9 * Math.cos(k * 1.7)); });
-  fireLight.intensity = 45 * fireK * (0.8 + 0.2 * vnoise(w * 13));
+  flames.forEach((f, i) => { const s = f.userData.seed; const fl = 0.75 + 0.25 * vnoise(w * 7 + s * 10) + 0.15 * vnoise(w * 15 + s); f.scale.set(fireK * (1.4 + (i % 3) * 0.5) * fl, fireK * (2.0 + (i % 4) * 0.7) * fl * (1 + 0.15 * vnoise(w * 11 + s)), fireK * 2.2 * fl); f.rotation.z = 0.25 * vnoise(w * 4 + s) + 0.15; f.rotation.x = 0.2 * vnoise(w * 3.3 + s); });
+  smokes.forEach((s) => { const k = s.userData.seed; const life = 2.2; const a = ((w - STRIKE - 0.4 + k * life / smokes.length) % life + life) % life; const on = w > STRIKE + 0.4 + k * 0.1; s.visible = on && fireK > 0.1; const sc = (0.5 + a * 1.0 + 0.3 * Math.sin(k * 3.1)) * fireK; s.scale.set(sc, sc * 0.8, sc); s.position.set(a * 3.2 + 0.5 * Math.sin(k * 2.3), 2.2 + a * 2.8 + 0.3 * Math.cos(k * 4.1), a * 1.2 + 0.5 * Math.cos(k * 1.7)); });
+  fireLight.intensity = 28 * fireK * (0.8 + 0.2 * vnoise(w * 13));
   // дождь
   rainU.uTime.value = w; rainU.uDensity.value = sstep(3.3, 6.0, w) * settings.rain * (0.6 + 0.4 * sstep(6.5, 8.5, w)); rainU.uFlash.value = flashNow; rainU.uStorm.value = storm;
 }
