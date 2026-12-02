@@ -22,7 +22,7 @@ FS, STROKE = 92, 12
 SUB_CX, SUB_CY = 540, 1250
 SUB_MAXW = 760          # центр 540 и пустые правые 160 px → блок не шире 2·(920−540)
 YELLOW, RED, WHITE = (255, 210, 26), (255, 43, 28), (255, 255, 255)
-GAP, LAST_TAIL = 0.15, 1.2
+GAP, LAST_TAIL = 0.15, 1.0
 IMG_DIR = "imgs8"
 OUT = os.path.join(ROOT, sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else "final_video_8.mp4")
 N = int(sys.argv[sys.argv.index("--upto") + 1]) if "--upto" in sys.argv else len(SCENES)   # --upto K: черновик первых K сцен
@@ -35,7 +35,7 @@ def ease(x):
 # ---------------- тайминг ----------------
 voices = [json.load(open(os.path.join(HERE, "voice", f"{n:02d}.json"))) for n in range(1, N + 1)]
 # паузы между предложениями: тишину длиннее 0.32 с укорачиваем до 0.32 с (внутри фраз ничего не режется)
-SIL_KEEP = 0.32
+SIL_KEEP = 0.24
 VOICE_PCM = []
 for n, v in enumerate(voices, 1):
     a = sfx.load_from(os.path.join(HERE, "voice", f"{n:02d}.wav"))
@@ -78,7 +78,7 @@ for n, v in enumerate(voices, 1):
     VOICE_PCM.append(a2)
     print("tight", n, "cut %.2f s" % sum(c for _, c in cuts), flush=True)
 # темп голоса: ускоряем (atempo, тон не меняется) ровно настолько, чтобы полный ролик был ≤ TARGET с
-TARGET, MAX_TEMPO = 44.0, 1.12
+TARGET, MAX_TEMPO = 44.7, 1.23
 _raw = sum(v["dur"] for v in voices)
 TEMPO = 1.0 if N < len(SCENES) else min(MAX_TEMPO, max(1.0, _raw / (TARGET - GAP * N - LAST_TAIL)))
 if "--tempo" in sys.argv: TEMPO = float(sys.argv[sys.argv.index("--tempo") + 1])
@@ -124,6 +124,8 @@ def chunks_for(i):
                       "key": num or tok.lower() in keys, "num": num})
     groups, cur = [], []
     for k, it in enumerate(items):
+        if it["num"] and len(cur) >= 2:                   # число начинает новый блок вместе со следующим словом
+            groups.append(cur); cur = []
         cur.append(it)
         nxt = items[k + 1] if k + 1 < len(items) else None
         if it["num"] and not it["brk"] and nxt is not None:   # число не отрываем от следующего слова
@@ -289,7 +291,8 @@ def render_bg(i, lt, t):
     box = (x0, y0, x0 + bw, y0 + bh)
     fr = img.resize((W, H), Image.BILINEAR, box=box)
     if i == 1:                                            # 02: лёгкий наклон кадра (запас зума закрывает углы)
-        fr = fr.rotate(bob(lt)[2], resample=Image.BILINEAR)
+        m = 30                                            # поворот + обрезка по центру: без чёрных уголков
+        fr = fr.rotate(bob(lt)[2], resample=Image.BICUBIC).resize((W, H), Image.BICUBIC, box=(m * W / H, m, W - m * W / H, H - m))
     return fr, box
 
 
@@ -323,9 +326,9 @@ def draw_snow(fr, t):
 
 # ---------------- пузырьки (02) ----------------
 _rb = np.random.default_rng(5)
-NB = 34
-BUB = {"x": _rb.uniform(120, 960, NB), "r": _rb.uniform(5, 17, NB), "t0": _rb.uniform(0, 2.4, NB),
-       "life": _rb.uniform(1.0, 2.2, NB), "y0": _rb.uniform(1540, 1880, NB), "ph": _rb.uniform(0, 6.28, NB)}
+NB = 46
+BUB = {"x": _rb.uniform(120, 960, NB), "r": _rb.uniform(9, 24, NB), "t0": _rb.uniform(0, 2.4, NB),
+       "life": _rb.uniform(1.0, 2.2, NB), "y0": _rb.uniform(1400, 1900, NB), "ph": _rb.uniform(0, 6.28, NB)}
 
 
 def draw_bubbles(fr, lt):
